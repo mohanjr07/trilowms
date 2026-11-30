@@ -14,6 +14,9 @@ import {
 import { usePickingStore, type Wave, type PickTask, type Shortage } from "@/lib/picking-store";
 import { usePickPathStore } from "@/lib/pickpath-store";
 import { skuMatches, binMatches, scanBeep } from "@/lib/scan";
+import { useAuthStore } from "@/lib/auth-store";
+import { useLaborStore } from "@/lib/labor-store";
+import { employeeEmails } from "@/lib/push";
 import { cn } from "@/lib/utils";
 
 type Step = "waves" | "bin" | "item" | "qty" | "short" | "done";
@@ -63,9 +66,24 @@ export function HandheldPickScreen() {
   const [flash, setFlash] = useState<"none" | "ok" | "err">("none");
   const [qty, setQty] = useState(0);
 
+  // Pickers do not choose their work: they only see tasks assigned to them, one wave at a time.
+  const me = useAuthStore((s) => s.session?.user);
+  const role = useAuthStore((s) => s.session?.user.role);
+  const employees = useLaborStore((s) => s.employees);
+  const strict = role === "picker";
+  const myIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!me) return ids;
+    ids.add(me.id);
+    employees.forEach((e) => {
+      if (e.name === me.name || employeeEmails(e).some((x) => x.toLowerCase() === me.email.toLowerCase())) ids.add(e.id);
+    });
+    return ids;
+  }, [me, employees]);
+  const isMine = (t: PickTask) => !strict || (!!t.assignedPickerId && myIds.has(t.assignedPickerId)) || (!!me && t.assignedPickerName === me.name);
   const wave = useMemo(() => waves.find((w) => w.id === waveId) ?? null, [waves, waveId]);
-  const availableWaves = waves.filter((w) => ["RELEASED", "IN_PROGRESS", "PARTIAL"].includes(w.status) && w.tasks.some(OPEN));
-  const openTasks = wave ? wave.tasks.filter(OPEN) : [];
+  const availableWaves = waves.filter((w) => ["RELEASED", "IN_PROGRESS", "PARTIAL"].includes(w.status) && w.tasks.some((t) => OPEN(t) && isMine(t)));
+  const openTasks = wave ? wave.tasks.filter((t) => OPEN(t) && isMine(t)) : [];
   const task = openTasks[0] ?? null;
   const doneCount = wave ? wave.tasks.filter((t) => !OPEN(t)).length : 0;
 
@@ -106,15 +124,15 @@ export function HandheldPickScreen() {
       <Frame>
         <StatusBar label="TriloWMS · Picker" />
         <div className="px-5 pt-3 pb-2 shrink-0">
-          <h1 className="text-white text-2xl font-bold">Your waves</h1>
-          <p className="text-neutral-400 text-sm">Tap a wave to start picking</p>
+          <h1 className="text-white text-2xl font-bold">{strict ? "Your next task" : "Your waves"}</h1>
+          <p className="text-neutral-400 text-sm">{strict ? "Assigned to you by your supervisor" : "Tap a wave to start picking"}</p>
         </div>
         <div className="flex-1 overflow-y-auto px-5 pb-5 space-y-3">
           {availableWaves.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-full text-neutral-500 gap-2 pt-20"><Boxes className="h-10 w-10 opacity-30" /><span>No released waves assigned.</span></div>
+            <div className="flex flex-col items-center justify-center h-full text-neutral-500 gap-2 pt-20"><Boxes className="h-10 w-10 opacity-30" /><span>{strict ? "No task assigned to you right now." : "No released waves assigned."}</span></div>
           )}
-          {availableWaves.map((w) => {
-            const open = w.tasks.filter(OPEN).length;
+          {(strict ? availableWaves.slice(0, 1) : availableWaves).map((w) => {
+            const open = w.tasks.filter((t) => OPEN(t) && isMine(t)).length;
             return (
               <button key={w.id} onClick={() => enterWave(w)} className="w-full text-left rounded-2xl bg-neutral-900 border border-neutral-800 p-4 active:scale-[0.99] transition">
                 <div className="flex items-center justify-between">
