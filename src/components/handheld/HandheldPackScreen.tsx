@@ -5,7 +5,7 @@
  * scanCartonItem / closeCarton / completeOrder). Completes the handheld trio.
  */
 
-import { CameraScanButton } from "@/components/handheld/CameraScan";
+import { CameraScanOverlay } from "@/components/handheld/CameraScan";
 import { useMemo, useState, useEffect } from "react";
 import {
   ScanLine, Check, Package, MapPin, AlertTriangle, Battery, Wifi, SignalHigh,
@@ -25,7 +25,6 @@ function Frame({ children }: { children: React.ReactNode }) {
       <div className="relative w-[400px] max-w-full h-[760px] max-h-full rounded-[2.2rem] border-[10px] max-sm:w-full max-sm:h-full max-sm:rounded-none max-sm:border-0 border-neutral-800 bg-neutral-950 shadow-2xl overflow-hidden flex flex-col">
         <div className="absolute top-0 inset-x-0 h-6 flex items-center justify-center z-20 pointer-events-none max-sm:hidden"><div className="w-28 h-5 bg-neutral-800 rounded-b-2xl" /></div>
         {children}
-        <CameraScanButton />
       </div>
     </div>
   );
@@ -47,6 +46,7 @@ export function HandheldPackScreen() {
   const [orderId, setOrderId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("queue");
   const [scan, setScan] = useState("");
+  const [cam, setCam] = useState(false);
   const [flash, setFlash] = useState<"none" | "ok" | "err">("none");
   const [weight, setWeight] = useState(0);
 
@@ -68,14 +68,16 @@ export function HandheldPackScreen() {
     scanCartonItem(order.id, carton.id, lineId);
     setFlash("ok"); setScan("");
   };
-  const scanByCode = () => {
+  const scanByCode = (val?: string) => {
     if (!carton) return;
-    const v = scan.trim();
+    const v = (val ?? scan).trim();
     // SKU code or EAN both identify the item; one scan = one unit into the box.
     const line = carton.items.find((i) => skuMatches(v, i.skuCode) && i.qtyPacked < i.qtyRequired);
     scanBeep(!!line);
     if (line) packLine(line.lineId); else { setFlash("err"); setScan(""); }
   };
+
+  const onCam = (v: string) => scanByCode(v);
 
   const cartonDone = carton ? carton.items.every((i) => i.qtyPacked >= i.qtyRequired) : false;
   const packedUnits = carton ? carton.items.reduce((s, i) => s + i.qtyPacked, 0) : 0;
@@ -209,11 +211,12 @@ export function HandheldPackScreen() {
           <ScanLine className="h-4 w-4 text-amber-400 shrink-0" />
           <input value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => e.key === "Enter" && scanByCode()} placeholder="Scan item barcode" autoFocus
             className="flex-1 bg-transparent text-white font-mono text-sm focus:outline-none placeholder:text-neutral-600" />
-          <button onClick={scanByCode} className="text-amber-400 text-xs font-semibold px-2">Scan</button>
+          <button onClick={() => (scan ? scanByCode() : setCam(true))} className="text-amber-400 text-xs font-semibold px-2">Scan</button>
         </div>
         {flash === "err" && <div className="text-red-400 text-[11px] text-center">Item not on this carton, or already fully packed</div>}
         <button onClick={() => setStep("weigh")} disabled={!cartonDone} className={bigBtn(!cartonDone ? "bg-neutral-800 text-neutral-500" : "bg-amber-400 text-neutral-950")}><Weight className="h-5 w-5" /> Weigh &amp; close carton</button>
       </div>
+      {cam && <CameraScanOverlay fixed onScan={onCam} onClose={() => setCam(false)} />}
     </Frame>
   );
 }

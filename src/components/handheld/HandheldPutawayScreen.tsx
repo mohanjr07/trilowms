@@ -5,7 +5,7 @@
  * device-frame pattern from Scan-to-Pick; reads/writes real stores.
  */
 
-import { CameraScanButton } from "@/components/handheld/CameraScan";
+import { CameraScanOverlay } from "@/components/handheld/CameraScan";
 import { useMemo, useState, useEffect } from "react";
 import {
   ScanLine, Check, X, ChevronRight, Package, MapPin, AlertTriangle, Battery,
@@ -27,7 +27,6 @@ function Frame({ children }: { children: React.ReactNode }) {
           <div className="w-28 h-5 bg-neutral-800 rounded-b-2xl" />
         </div>
         {children}
-        <CameraScanButton />
       </div>
     </div>
   );
@@ -52,6 +51,7 @@ export function HandheldPutawayScreen() {
 
   const [taskId, setTaskId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("tasks");
+  const [cam, setCam] = useState(false);
   const [scan, setScan] = useState("");
   const [flash, setFlash] = useState<"none" | "ok" | "err">("none");
   const [qty, setQty] = useState(0);
@@ -75,8 +75,8 @@ export function HandheldPutawayScreen() {
   // A real scan is required: an empty field no longer counts as "scanned".
   // The item step accepts the SKU code or the EAN printed on the goods; the
   // bin step accepts the suggested bin, or any bin label when none is suggested.
-  const tryScan = (kind: "item" | "bin", next: Step) => {
-    const v = scan.trim();
+  const tryScan = (kind: "item" | "bin", next: Step, val?: string) => {
+    const v = (val ?? scan).trim();
     const ok = !!v && (kind === "item"
       ? !!task && skuMatches(v, task.skuCode)
       : targetBin ? binMatches(v, targetBin.code) : true);
@@ -84,6 +84,8 @@ export function HandheldPutawayScreen() {
     if (ok) { setFlash("ok"); setScan(""); setTimeout(() => setStep(next), 250); }
     else { setFlash("err"); setScan(""); }
   };
+
+  const onCam = (v: string) => { if (step === "item") tryScan("item", "bin", v); else tryScan("bin", "qty", v); };
 
   const confirmPutaway = () => {
     if (!task || !targetBin) return;
@@ -229,10 +231,11 @@ export function HandheldPutawayScreen() {
       {/* pinned actions */}
       <div className="p-5 space-y-2.5 shrink-0 border-t border-neutral-900">
         {step === "suggest" && <button onClick={() => setStep("item")} disabled={!targetBin} className={bigBtn(!targetBin ? "bg-neutral-800 text-neutral-500" : "bg-amber-400 text-neutral-950")}><Check className="h-5 w-5" /> Accept &amp; start</button>}
-        {step === "item" && <button onClick={() => tryScan("item", "bin")} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm item" : "Tap to scan"}</button>}
-        {step === "bin" && <button onClick={() => tryScan("bin", "qty")} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm bin" : "Tap to scan"}</button>}
+        {step === "item" && <button onClick={() => (scan ? tryScan("item", "bin") : setCam(true))} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm item" : "Tap to scan"}</button>}
+        {step === "bin" && <button onClick={() => (scan ? tryScan("bin", "qty") : setCam(true))} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm bin" : "Tap to scan"}</button>}
         {step === "qty" && <button onClick={confirmPutaway} disabled={qty <= 0} className={bigBtn(qty <= 0 ? "bg-neutral-800 text-neutral-500" : "bg-emerald-500 text-white")}><Check className="h-5 w-5" /> Confirm putaway</button>}
       </div>
+      {cam && <CameraScanOverlay fixed onScan={onCam} onClose={() => setCam(false)} />}
     </Frame>
   );
 }

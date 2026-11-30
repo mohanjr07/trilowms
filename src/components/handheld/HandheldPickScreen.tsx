@@ -5,7 +5,7 @@
  * Reads/writes the real picking store; rendered in a device frame in-console.
  */
 
-import { CameraScanButton } from "@/components/handheld/CameraScan";
+import { CameraScanOverlay } from "@/components/handheld/CameraScan";
 import { useMemo, useState, useEffect } from "react";
 import {
   ScanLine, Check, X, ChevronRight, Package, MapPin, AlertTriangle, Battery,
@@ -36,7 +36,6 @@ function Frame({ children }: { children: React.ReactNode }) {
           <div className="w-28 h-5 bg-neutral-800 rounded-b-2xl" />
         </div>
         {children}
-        <CameraScanButton />
       </div>
     </div>
   );
@@ -65,6 +64,7 @@ export function HandheldPickScreen() {
   const [scan, setScan] = useState("");
   const [flash, setFlash] = useState<"none" | "ok" | "err">("none");
   const [qty, setQty] = useState(0);
+  const [cam, setCam] = useState(false);
 
   // Pickers do not choose their work: they only see tasks assigned to them, one wave at a time.
   const me = useAuthStore((s) => s.session?.user);
@@ -99,13 +99,15 @@ export function HandheldPickScreen() {
 
   // A real scan is required (empty no longer passes). Items match by SKU code
   // or by the EAN printed on the goods; bins match by the bin label.
-  const tryScan = (kind: "bin" | "item", next: Step) => {
-    const v = scan.trim();
+  const tryScan = (kind: "bin" | "item", next: Step, val?: string) => {
+    const v = (val ?? scan).trim();
     const ok = !!v && !!task && (kind === "bin" ? binMatches(v, task.binCode) : skuMatches(v, task.skuCode));
     scanBeep(ok);
     if (ok) { setFlash("ok"); setScan(""); setTimeout(() => setStep(next), 250); }
     else { setFlash("err"); setScan(""); }
   };
+
+  const onCam = (v: string) => { if (step === "bin") tryScan("bin", "item", v); else tryScan("item", "qty", v); };
 
   const confirmPick = () => {
     if (!wave || !task) return;
@@ -253,10 +255,10 @@ export function HandheldPickScreen() {
       {/* pinned actions */}
       <div className="p-5 space-y-2.5 shrink-0 border-t border-neutral-900">
         {step === "bin" && (
-          <button onClick={() => tryScan("bin", "item")} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm bin" : "Tap to scan"}</button>
+          <button onClick={() => (scan ? tryScan("bin", "item") : setCam(true))} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm bin" : "Tap to scan"}</button>
         )}
         {step === "item" && (
-          <button onClick={() => tryScan("item", "qty")} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm item" : "Tap to scan"}</button>
+          <button onClick={() => (scan ? tryScan("item", "qty") : setCam(true))} className={bigBtn("bg-amber-400 text-neutral-950")}><ScanLine className="h-5 w-5" /> {scan ? "Confirm item" : "Tap to scan"}</button>
         )}
         {step === "qty" && (
           <button onClick={confirmPick} disabled={qty <= 0} className={bigBtn(qty <= 0 ? "bg-neutral-800 text-neutral-500" : "bg-emerald-500 text-white")}><Check className="h-5 w-5" /> Confirm pick</button>
@@ -267,6 +269,7 @@ export function HandheldPickScreen() {
           <button onClick={() => setStep("bin")} className={bigBtn("bg-neutral-800 text-neutral-300 text-base min-h-[48px]")}><ArrowLeft className="h-4 w-4" /> Back</button>
         )}
       </div>
+      {cam && <CameraScanOverlay fixed onScan={onCam} onClose={() => setCam(false)} />}
     </Frame>
   );
 }
