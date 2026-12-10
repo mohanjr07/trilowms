@@ -5,6 +5,8 @@
  */
 
 import { hourlySeries } from "@/lib/hourly";
+import { supabase } from "@/lib/supabase";
+import { useAuthStore, ROLE_DEFINITIONS, type UserRole } from "@/lib/auth-store";
 import { useMemo, useState } from "react";
 import {
   Users, Search, X, ChevronRight, LogIn, LogOut, Coffee, Play, LayoutDashboard,
@@ -212,6 +214,49 @@ function OverviewView() {
 //  WORKFORCE
 // ════════════════════════════════════════════════════════════════════════════
 
+
+function genTempPassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  const a = new Uint32Array(10); crypto.getRandomValues(a);
+  return Array.from(a, (n) => chars[n % chars.length]).join("") + "#" + (10 + (a[0] % 90));
+}
+
+function TempPasswordDialog({ open, onClose, initialEmail = "", initialName = "" }: { open: boolean; onClose: () => void; initialEmail?: string; initialName?: string }) {
+  const [email, setEmail] = useState(initialEmail);
+  const [role, setRole] = useState<string>("");
+  const [pw, setPw] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setMsg("");
+    const p = genTempPassword();
+    const { data, error } = await supabase.rpc("admin_set_temp_password", { p_email: email.trim(), p_password: p, p_full_name: initialName || null, p_role: role || null });
+    setBusy(false);
+    if (error) { setMsg(error.message.includes("role required") ? "New login: pick a role." : error.message.includes("not allowed") ? "Only Super Admin / Warehouse Admin can do this." : error.message); return; }
+    setPw(p); setMsg(data === "created" ? "Login created." : "Password reset.");
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { setPw(""); setMsg(""); onClose(); } }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Create login / temporary password</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <Input placeholder="Login email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Select value={role} onValueChange={setRole}>
+            <SelectTrigger className="h-9"><SelectValue placeholder="Role (needed only for a new login)" /></SelectTrigger>
+            <SelectContent>{(Object.keys(ROLE_DEFINITIONS) as UserRole[]).map((r) => <SelectItem key={r} value={r}>{ROLE_DEFINITIONS[r].label}</SelectItem>)}</SelectContent>
+          </Select>
+          {msg && <div className="text-xs text-muted-foreground">{msg}</div>}
+          {pw && <div className="rounded-md border border-border p-3"><div className="text-xs text-muted-foreground">Temporary password (shown once — give it to the employee)</div><div className="font-mono text-lg select-all">{pw}</div></div>}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => { setPw(""); setMsg(""); onClose(); }}>Close</Button>
+          <Button disabled={busy || !email.includes("@")} onClick={run}>{pw ? "Generate again" : "Generate temporary password"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AddEmployeeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const addEmployee = useLaborStore((s) => s.addEmployee);
   const [name, setName] = useState("");
@@ -252,6 +297,9 @@ function WorkforceView({ onOpen }: { onOpen: (e: LaborEmployee) => void }) {
   const [addOpen, setAddOpen] = useState(false);
   const { filters, setFilters, resetFilters, page, setPage, pageSize } = useLaborStore();
   const all = useLaborStore().filteredEmployees();
+  const [pwOpen, setPwOpen] = useState(false);
+  const myEmail = useAuthStore((st) => st.session?.user.email ?? "").toLowerCase();
+  const canPw = myEmail === "admin@trilowms.com" || myEmail === "whadmin@trilowms.com";
   const roles = useLaborStore().roleList();
   const depts = useLaborStore().departmentList();
 
@@ -260,8 +308,9 @@ function WorkforceView({ onOpen }: { onOpen: (e: LaborEmployee) => void }) {
   const hasFilters = filters.search || filters.status || filters.shift || filters.role || filters.department;
 
   return (
-    <Section title="Workforce Roster" sub={`${all.length} employees matched`} actions={<><Button size="sm" className="h-7 text-xs gap-1" onClick={() => setAddOpen(true)}><UserCog className="h-3.5 w-3.5" /> Add employee</Button><Button variant="ghost" size="sm" className="h-7 text-xs gap-1"><FileDown className="h-3.5 w-3.5" /> Export</Button></>}>
+    <Section title="Workforce Roster" sub={`${all.length} employees matched`} actions={<><Button size="sm" className="h-7 text-xs gap-1" onClick={() => setAddOpen(true)}><UserCog className="h-3.5 w-3.5" /> Add employee</Button>{canPw && <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => setPwOpen(true)}>Temp password</Button>}<Button variant="ghost" size="sm" className="h-7 text-xs gap-1"><FileDown className="h-3.5 w-3.5" /> Export</Button></>}>
       <AddEmployeeDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      <TempPasswordDialog open={pwOpen} onClose={() => setPwOpen(false)} />
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-border/60">
         <div className="relative flex-1 min-w-52">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
