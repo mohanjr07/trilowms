@@ -7,6 +7,7 @@ import { useWMSStore } from "@/lib/wms-store";
 import { useEditorStore } from "@/lib/wms-editor-store";
 import { useOutboundStore } from "@/lib/outbound-store";
 import { useInboundStore } from "@/lib/inbound-store";
+import { useStockStore } from "@/lib/stock-store";
 
 const STATUS_COLOR: Record<Bin["status"], string> = {
   Empty: "#3a4452",
@@ -63,8 +64,43 @@ function Floor() {
   );
 }
 
-function ZoneFloor({ zone }: { zone: Zone }) {
+
+// ── Live stock overlay ───────────────────────────────────────────────────────
+// Bin fill, colour, status and tooltips come from the real stock ledger, so the 3D
+// view changes the moment stock is received, put away, picked or adjusted.
+const BIN_CAPACITY = 100;
+type LiveBin = { qty: number; sku: string; name: string };
+function useLiveBins(): Map<string, LiveBin> {
+  const stock = useStockStore((s) => s.stock);
+  return useMemo(() => {
+    const m = new Map<string, LiveBin>();
+    for (const r of Object.values(stock)) {
+      for (const [code, q] of Object.entries(r.bins ?? {})) {
+        if (!(q > 0)) continue;
+        const cur = m.get(code);
+        if (!cur) m.set(code, { qty: q, sku: r.skuCode, name: r.skuName });
+        else m.set(code, { qty: cur.qty + q, sku: cur.sku + ", " + r.skuCode, name: "Mixed" });
+      }
+    }
+    return m;
+  }, [stock]);
+}
+function liveOcc(bin: Bin, live: Map<string, LiveBin>) {
+  const qty = live.get(bin.code)?.qty ?? 0;
+  const occ = Math.min(1, qty / (bin.capacity || BIN_CAPACITY));
+  const status: Bin["status"] = bin.status === "Blocked" || bin.status === "Damaged" || bin.status === "Reserved"
+    ? bin.status : qty === 0 ? "Empty" : occ >= 1 ? "Full" : "Partial";
+  return { qty, occ, status };
+}
+
+function ZoneFloor({ zone: baseZone }: { zone: Zone }) {
   const { selectedId, viewMode, select, zoneFilter } = useWMSStore();
+  const live = useLiveBins();
+  const zone = useMemo(() => {
+    let n = 0, sum = 0;
+    for (const a of baseZone.aisles) for (const r of a.racks) for (const b of r.bins) { n++; sum += liveOcc(b, live).occ; }
+    return n ? { ...baseZone, utilization: sum / n } : baseZone;
+  }, [baseZone, live]);
   const isSelected = selectedId === zone.id;
   const dimmed = zoneFilter && zoneFilter !== zone.id;
 
@@ -153,8 +189,11 @@ function rackBeaconColor(rack: Rack): string | null {
   return null;
 }
 
-function RackMesh({ rack, zoneColor }: { rack: Rack; zoneColor: string }) {
+function RackMesh({ rack: baseRack, zoneColor }: { rack: Rack; zoneColor: string }) {
   const { selectedId, select, viewMode } = useWMSStore();
+  const live = useLiveBins();
+  const [hov, setHov] = useState<string | null>(null);
+  const rack = useMemo(() => ({ ...baseRack, bins: baseRack.bins.map((b) => { const l = liveOcc(b, live); return { ...b, occupancy: l.occ, status: l.status }; }) }), [baseRack, live]);
   const [x, z] = rack.position;
   const rackW = 1.6, rackD = 0.6;
   const levelH = RACK_LEVEL_H;
@@ -226,6 +265,7 @@ function RackMesh({ rack, zoneColor }: { rack: Rack; zoneColor: string }) {
               const binW = rackW / rack.binsPerLevel;
               const bx = -rackW / 2 + binW / 2 + p * binW;
               const occ = bin.occupancy;
+              const lv = live.get(bin.code);
               let color = STATUS_COLOR[bin.status];
               if (viewMode === "occupancy") {
                 color = occ > 0.8 ? "#dc2626" : occ > 0.5 ? "#eab308" : occ > 0.1 ? "#16a34a" : "#3a4452";
@@ -234,14 +274,21 @@ function RackMesh({ rack, zoneColor }: { rack: Rack; zoneColor: string }) {
               }
               const isSelected = selectedId === bin.id;
               const loadH = levelH * 0.6 * Math.max(occ, 0.15);
+              if (bin.status === "Empty" && viewMode === "default") {
+                return <group key={bin.id} position={[bx, levelH * 0.94, 0]} onClick={(e) => { e.stopPropagation(); select(bin.id, "bin"); }} onPointerOver={(e) => { e.stopPropagation(); setHov(bin.id); }} onPointerOut={() => setHov(null)}>
+                  <mesh position={[0, 0.025, 0]}><boxGeometry args={[binW * 0.82, 0.05, rackD * 0.78]} /><meshStandardMaterial color="#92600f" roughness={0.9} transparent opacity={0.35} /></mesh>
+                  {hov === bin.id && <Html center distanceFactor={14} zIndexRange={[20, 0]}><div className="pointer-events-none px-2 py-1 text-[10px] rounded border bg-background/90 whitespace-nowrap">{bin.code} · Empty</div></Html>}
+                </group>;
+              }
               return (
                 <group
                   key={bin.id}
                   position={[bx, levelH * 0.94, 0]}
                   onClick={(e) => { e.stopPropagation(); select(bin.id, "bin"); }}
-                  onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }}
-                  onPointerOut={() => { document.body.style.cursor = "default"; }}
+                  onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; setHov(bin.id); }}
+                  onPointerOut={() => { document.body.style.cursor = "default"; setHov(null); }}
                 >
+                  {hov === bin.id && <Html center position={[0, 0.7, 0]} distanceFactor={14} zIndexRange={[20, 0]}><div className="pointer-events-none px-2 py-1 text-[10px] rounded border bg-background/90 whitespace-nowrap"><b>{bin.code}</b> · {bin.status}{lv ? <> · {lv.sku} · {lv.qty} / {bin.capacity || BIN_CAPACITY}</> : null}</div></Html>}
                   {/* pallet deck */}
                   <mesh position={[0, 0.025, 0]}>
                     <boxGeometry args={[binW * 0.82, 0.05, rackD * 0.78]} />
@@ -762,9 +809,23 @@ function Scene() {
   );
 }
 
+function LiveBadge() {
+  const stock = useStockStore((s) => s.stock);
+  const recs = Object.values(stock);
+  const units = recs.reduce((a, r) => a + (r.onHand || 0), 0);
+  const bins = new Set(recs.flatMap((r) => Object.entries(r.bins ?? {}).filter(([, q]) => q > 0).map(([c]) => c))).size;
+  return (
+    <div className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 rounded-md border border-border bg-background/85 px-2.5 py-1 text-[11px]">
+      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+      <b>LIVE</b><span className="text-muted-foreground">{recs.length} SKUs · {units.toLocaleString()} units · {bins} bins stocked</span>
+    </div>
+  );
+}
+
 export function Warehouse3D() {
   const select = useWMSStore((s) => s.select);
   return (
+    <div className="relative h-full w-full"><LiveBadge />
     <Canvas
       shadows
       camera={{ position: [35, 28, 35], fov: 45 }}
@@ -782,6 +843,6 @@ export function Warehouse3D() {
         maxDistance={90}
         maxPolarAngle={Math.PI / 2.1}
       />
-    </Canvas>
+    </Canvas></div>
   );
 }
